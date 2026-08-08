@@ -1,40 +1,75 @@
-﻿# BrokerHub — Proyecto Final Bases de Datos
+﻿# BrokerHub
 
-Plataforma de corretaje de inversiones desarrollada en Python con FastAPI,
-MySQL, datos reales de Finnhub/yfinance y datos sintéticos generados con Faker.
-El proyecto está centrado en acciones de EEUU (NYSE/NASDAQ), streaming de
-precios en vivo y ejecución automática de órdenes.
+Plataforma de corretaje de inversiones desarrollada en Python con FastAPI, MySQL, Finnhub/yfinance y una interfaz web con Streamlit. El proyecto está orientado a acciones de EE. UU. (NYSE/NASDAQ), precios en tiempo real, ejecución automática de órdenes y gestión de clientes, cuentas y portafolio.
+
+## ¿Qué incluye?
+
+- API REST con FastAPI para clientes, cuentas, instrumentos, órdenes y administración
+- Conexión y manejo de errores reutilizable con MySQL
+- Streaming de mercado en vivo desde Finnhub
+- Motor de ejecución de órdenes pendientes
+- Portfolio y rentabilidad por cuenta
+- Notificaciones al cliente
+- Administrador con consultas predefinidas y gestión operativa
+- Dashboard de ejemplo con Streamlit
+
+## Stack tecnológico
+
+- Python 3.11+
+- FastAPI
+- MySQL
+- JWT + bcrypt
+- Finnhub + yfinance
+- Streamlit
+- Pandas / Plotly
+- Faker
 
 ## Estructura del proyecto
 
-```
+```text
 BrokerHub/
-├── .env                          # credenciales reales (NO se sube a git)
-├── .env.example                  # plantilla de variables necesarias
+├── .env                     # variables locales reales (no subir a GitHub)
 ├── .gitignore
+├── Procfile                 # despliegue en Railway
+├── README.md
 ├── requirements.txt
+├── runtime.txt
 │
-├── broker_esquema_mysql.sql      # DDL: crea las 12 tablas del modelo
-├── trigger_procs_func.sql        # Triggers, procedimientos y funciones almacenadas
+├── auth.py                  # JWT + bcrypt
+├── conexion_db.py           # singleton de conexión a MySQL y reconexión
+├── utils_mercado.py         # lógica del horario del mercado
+├── cliente_finnhub.py       # cliente de datos de mercado
+├── notificaciones.py        # utilidades de notificaciones
 │
-├── auth.py                       # seguridad JWT/Bcrypt
-├── conexion_db.py                # conexión reutilizable y reconexión a MySQL
-├── utils_mercado.py              # lógica compartida de horario de mercado
-├── cliente_finnhub.py            # consumo de Finnhub y yfinance
+├── broker_esquema_mysql.sql # esquema principal de la base de datos
+├── trigger_procs_func.sql   # triggers, funciones y procedimientos
+├── brokerhub_dump.sql       # dump de respaldo
+├── bateria_consultas.sql    # consultas del módulo administrativo
 │
-├── carga_inicial.py              # puebla mercados, emisores, instrumentos y cotizaciones
-├── actualizar_historico.py       # actualiza Cotizacion_Historica periódicamente
-├── generador_faker.py            # genera clientes, credenciales y cuentas sintéticas
-├── simulador_ordenes.py          # genera historial de órdenes ejecutadas
-├── streaming.py                  # WebSocket en vivo a Finnhub
-├── ejecutor_ordenes.py           # motor de ejecución de órdenes PENDIENTES
-├── colocar_orden.py              # utilidad para colocar una orden de prueba
-├── main.py                       # API REST con FastAPI
-├── streamlit_app.py              # UI de ejemplo basada en la API
-├── reiniciar_todo.py             # resetea y repuebla la base de datos
+├── carga_inicial.py         # carga inicial de mercados, emisores e instrumentos
+├── actualizar_historico.py  # actualización del histórico de cotizaciones
+├── generador_faker.py       # generación de clientes y datos sintéticos
+├── simulador_ordenes.py     # históricos de órdenes y transacciones
+├── streaming.py             # WebSocket en vivo con Finnhub
+├── ejecutor_ordenes.py      # ejecución automática de órdenes pendientes
+├── colocar_orden.py         # utilidad para enviar una orden de prueba
+├── crear_admin.py           # crea un usuario administrador
+├── reiniciar_todo.py        # resetea y vuelve a poblar la base
 │
-└── Procfile                      # comando de arranque para Railway
+├── main.py                  # API REST principal
+├── streamlit_app.py         # UI ejemplo del sistema
+│
+├── prueba_websocket_crypto.py
+├── .streamlit/
+└── __pycache__/
 ```
+
+## Requisitos previos
+
+1. Python 3.11 o superior
+2. MySQL disponible
+3. Una cuenta de Finnhub con API key
+4. Archivo `.env` local con las variables necesarias
 
 ## 1. Instalación
 
@@ -42,256 +77,230 @@ BrokerHub/
 pip install -r requirements.txt
 ```
 
-> En Windows el README original usa `py`; si tu instalación no tiene `py`,
-> reemplaza `py` por `python` en los comandos.
+Si usas Windows y `py` está disponible, puedes sustituir `python` por `py` en los ejemplos.
 
-## 2. Configurar credenciales
+## 2. Variables de entorno
 
-Crea un archivo `.env` con los valores reales:
+Crea un archivo .env en la raíz del proyecto:
 
 ```env
-MYSQLHOST=tokaido.proxy.rlwy.net
-MYSQLPORT=45849
+MYSQLHOST=localhost
+MYSQLPORT=3306
 MYSQLUSER=root
-MYSQLPASSWORD=<password de Railway>
-MYSQLDATABASE=railway
-FINNHUB_API_KEY=<api key de Finnhub>
-JWT_SECRET_KEY=<secret para tokens JWT>
+MYSQLPASSWORD=tu_password
+MYSQLDATABASE=brokerhub
+FINNHUB_API_KEY=tu_api_key
+JWT_SECRET_KEY=tu_secret_jwt
+BROKERHUB_API_URL=http://127.0.0.1:8000
 ```
 
-Las credenciales de Railway se obtienen desde el servicio de MySQL:
-- **Variables**: usuario/password
-- **Networking → Public Networking**: host/puerto
+### Importante
 
-La API key de Finnhub se obtiene en [finnhub.io](https://finnhub.io).
+- `MYSQL*` apunta a la base de datos MySQL de desarrollo o de despliegue.
+- `FINNHUB_API_KEY` se obtiene en Finnhub.
+- `JWT_SECRET_KEY` se usa para firmar tokens del sistema.
+- `BROKERHUB_API_URL` es la URL base usada por Streamlit para llamar a la API.
 
-## 3. Crear el esquema de la base de datos
+## 3. Crear la base de datos
 
-Abre `broker_esquema_mysql.sql` en MySQL Workbench conectado a Railway y
- ejecútalo completo. El script contiene `USE railway;` y crea las 12 tablas
-del modelo, eliminando tablas existentes en el orden correcto según las
-llaves foráneas.
-
-## 4. Orden de ejecución de los scripts
-
-Cada script se puede volver a ejecutar sin duplicar datos gracias a
-"buscar o crear", `INSERT IGNORE` y `ON DUPLICATE KEY`.
+Primero crea la estructura en MySQL ejecutando el script principal:
 
 ```bash
-# 1. Carga inicial de mercado: emisores, instrumentos, listados y precios históricos
-py carga_inicial.py
-
-# 1.5. Actualizar periódicamente el histórico sin repetir todo el dataset
-py actualizar_historico.py
-
-# 2. Generar clientes, credenciales y cuentas sintéticas
-py generador_faker.py
-
-# 3. Simular órdenes ejecutadas y generar historial
-py simulador_ordenes.py
-
-# 4. Iniciar streaming en vivo de Finnhub
-py streaming.py
-
-# 5. Iniciar el motor de ejecución de órdenes en tiempo real
-py ejecutor_ordenes.py
-
-# 6. Probar el flujo colocando una orden PENDIENTE
-py colocar_orden.py
-
-# 7. Levantar la API localmente
-uvicorn main:app --reload
+mysql -u root -p < broker_esquema_mysql.sql
 ```
 
-### Streaming y ejecutor en paralelo
+Luego carga procedimientos, funciones y triggers:
 
-`streaming.py` y `ejecutor_ordenes.py` deben ejecutarse en terminales
-separadas. En VS Code, usa `Terminal → New Terminal` o el botón `+`.
-
-`streaming.py` recibe datos solo durante el horario de mercado de EE.UU.:
-lunes a viernes, 9:30 AM - 4:00 PM hora de Nueva York. Fuera de ese
-término el WebSocket permanece conectado sin enviar trades.
-
-## 5. Verificación rápida en MySQL Workbench
-
-```sql
-SELECT COUNT(*) FROM Cliente;
-SELECT COUNT(*) FROM Instrumento_Financiero;
-SELECT COUNT(*) FROM Cotizacion_Historica;
-SELECT COUNT(*) FROM Orden;
-SELECT COUNT(*) FROM Posicion;
-SELECT COUNT(*) FROM Precio_Tiempo_Real;  -- solo si streaming.py corrió en horario de mercado
-
-SELECT estado, COUNT(*) FROM Orden GROUP BY estado;
+```bash
+mysql -u root -p < trigger_procs_func.sql
 ```
 
-## 6. Motor de ejecución de órdenes en tiempo real
+> El esquema está pensado para operar con acciones de EE. UU. y soporte de sincronización con el flujo de precios en vivo.
 
-`ejecutor_ordenes.py` procesa órdenes pendientes en ciclos de 5 segundos:
+## 4. Carga inicial y poblamiento
 
-1. Un cliente coloca una `Orden` en estado `PENDIENTE` (`colocar_orden.py` o `POST /ordenes`).
-2. `streaming.py` escribe ticks reales en `Precio_Tiempo_Real`.
-3. El ejecutor obtiene el último precio conocido de cada instrumento.
-4. Se ejecuta la orden si la condición se cumple:
-   - `COMPRA` si `precio_actual <= precio_limite`
-   - `VENTA` si `precio_actual >= precio_limite`
-5. Si no hay precio en vivo, usa el último `precio_cierre` de
-   `Cotizacion_Historica` como respaldo.
+Ejecuta estos scripts en el orden recomendado:
 
-Al ejecutarse, el sistema:
-- crea `Transaccion_Ejecutada`
-- actualiza `saldo_disponible` de la cuenta
-- actualiza o crea `Posicion`
-- marca la `Orden` como `EJECUTADA`
+```bash
+python carga_inicial.py
+python actualizar_historico.py
+python generador_faker.py
+python simulador_ordenes.py
+```
 
-`streaming.py` y `ejecutor_ordenes.py` están diseñados para correr indefinidamente
-en paralelo.
+### Qué hace cada uno
 
-## 7. Consistencia del precio actual
+- carga_inicial.py: crea mercados, emisores, instrumentos, categorías y series históricas iniciales.
+- actualizar_historico.py: actualiza cotizaciones históricas para completar o refrescar el dataset.
+- generador_faker.py: genera clientes, credenciales, cuentas y datos sintéticos.
+- simulador_ordenes.py: genera movimientos y órdenes simuladas para pruebas y demos.
 
-`main.py` y `ejecutor_ordenes.py` usan la misma regla de horario de mercado en
-`utils_mercado.py`:
+## 5. Levantar el streaming y el ejecutor
 
-- Si el mercado está abierto y hay datos en `Precio_Tiempo_Real`, se usa el
-  último trade.
-- Si el mercado está cerrado o no hay precio en vivo, se usa el último
-  `precio_cierre` de `Cotizacion_Historica`.
+streaming.py y ejecutor_ordenes.py deben ejecutarse en terminales separadas, porque funcionan en paralelo.
 
-Por eso es importante correr `actualizar_historico.py` periódicamente: el
-respaldo fuera de horario depende del cierre histórico.
+### Iniciar el streaming en vivo
 
-## 8. Notas sobre `streaming.py`
+```bash
+python streaming.py
+```
 
-`Precio_Tiempo_Real` usa clave primaria `(id_instrumento, fecha_hora)` con
-precisión de segundos. Si llegan dos trades del mismo ticker en el mismo
-segundo, `INSERT IGNORE` descarta el duplicado sin fallar el lote.
+### Iniciar el motor de órdenes
 
-El hilo de escritura está protegido con manejo de errores para que no muera
-silenciosamente.
+```bash
+python ejecutor_ordenes.py
+```
 
-## 9. API (FastAPI)
+### Flujo de ejecución real
 
-`main.py` expone la API REST del sistema. La mayoría de endpoints de cliente y
-cuenta requieren autenticación JWT.
+1. Una orden llega en estado `PENDIENTE`.
+2. El streamer recibe trades de Finnhub y escribe en `Precio_Tiempo_Real`.
+3. El ejecutor revisa periódicamente órdenes pendientes.
+4. Si el precio actual cumple la condición:
+   - `COMPRA` cuando `precio_actual <= precio_limite`
+   - `VENTA` cuando `precio_actual >= precio_limite`
+5. Se crea la transacción, se actualiza saldo, se ajusta la posición y se marca la orden como `EJECUTADA`.
 
-### Cómo correrla
+## 6. Probar una orden
+
+Hay una utilidad para generar una orden simple:
+
+```bash
+python colocar_orden.py
+```
+
+También puedes usar la API desde Swagger UI o desde un cliente HTTP.
+
+## 7. Levantar la API
 
 ```bash
 uvicorn main:app --reload
 ```
 
-Documentación interactiva:
+Documentación Swagger disponible en:
 
 ```text
 http://127.0.0.1:8000/docs
 ```
 
-### Endpoints principales
+## 8. API REST principal
 
-| Método | Ruta | Descripción |
-|---|---|---|
-| GET | `/health` | Verifica que la API y la base de datos respondan |
-| POST | `/auth/registro` | Registra un cliente, crea credenciales y cuenta inicial |
-| POST | `/auth/login` | Autentica un usuario y devuelve token JWT |
-| GET | `/clientes` | Lista todos los clientes |
-| GET | `/clientes/{id_cliente}` | Datos de un cliente específico |
-| PUT | `/clientes/{id_cliente}` | Actualiza nombre, correo o perfil de riesgo |
-| GET | `/clientes/{id_cliente}/cuentas` | Cuentas de inversión de un cliente |
-| GET | `/clientes/{id_cliente}/portafolio` | Posiciones actuales y P&L no realizado |
-| GET | `/clientes/{id_cliente}/ordenes` | Historial de órdenes de un cliente |
-| GET | `/clientes/{id_cliente}/perfil-real` | Perfil real estimado según las posiciones |
-| POST | `/cuentas` | Abre una nueva cuenta de inversión |
-| GET | `/cuentas/{id_cuenta}/saldo` | Consulta saldo disponible |
-| POST | `/cuentas/{id_cuenta}/depositos` | Deposita fondos en la cuenta |
-| POST | `/cuentas/{id_cuenta}/retiros` | Retira fondos de la cuenta |
-| GET | `/cuentas/{id_cuenta}/ordenes` | Órdenes de una cuenta |
-| GET | `/cuentas/{id_cuenta}/posiciones` | Posiciones abiertas de una cuenta |
-| GET | `/cuentas/{id_cuenta}/valor-portafolio` | Valor de mercado del portafolio |
-| GET | `/cuentas/{id_cuenta}/rentabilidad` | Rentabilidad estimada del portafolio |
-| GET | `/cuentas/{id_cuenta}/movimientos` | Historial de movimientos |
-| GET | `/instrumentos` | Lista de instrumentos disponibles |
-| GET | `/instrumentos/{id_instrumento}` | Detalle de instrumento por ID |
-| GET | `/instrumentos/{id_instrumento}/cotizaciones` | Histórico filtrable por fechas |
-| GET | `/instrumentos/{id_instrumento}/precios-vivo` | Ticks de precio en vivo recientes |
-| GET | `/instrumentos/{ticker}/precio-actual` | Último precio conocido (vivo/histórico) |
-| GET | `/instrumentos/{ticker}/historico` | Histórico diario de un ticker |
-| POST | `/ordenes` | Coloca una orden en estado `PENDIENTE` |
-| GET | `/ordenes/{id_orden}` | Detalle de orden y sus transacciones |
-| DELETE | `/ordenes/{id_orden}` | Cancela una orden `PENDIENTE` |
+La API de FastAPI expone los módulos principales del sistema:
 
-### Notas de diseño
+### Monitoreo
 
-- CORS habilitado (`allow_origins=["*"]`).
-- Errores de conexión a MySQL devuelven `503` con mensaje claro.
-- Las validaciones de `tipo_cliente` y `perfil_riesgo` no bloquean aún `POST /ordenes`.
-- `POST /auth/login` actualiza `ultimo_acceso`, pero no falla si ese update fallara.
+- `GET /`
+- `GET /health`
 
-### Despliegue en Railway
+### Autenticación
 
-- `Procfile`:
-  ```text
-  web: uvicorn main:app --host 0.0.0.0 --port $PORT
-  ```
-- Variables de entorno en Railway: `MYSQLHOST`, `MYSQLPORT`, `MYSQLUSER`,
-  `MYSQLPASSWORD`, `MYSQLDATABASE`, `FINNHUB_API_KEY`, `JWT_SECRET_KEY`, etc.
-- Para verificarlo, llama a `<url-de-railway>/health`.
+- `POST /auth/registro`
+- `POST /auth/login`
+- `GET /auth/me`
 
-> Nota: `streaming.py` y `ejecutor_ordenes.py` se ejecutan localmente. Solo
-> `main.py` se despliega en Railway.
+### Clientes
 
-## 10. UI de ejemplo con Streamlit
+- `GET /clientes`
+- `GET /clientes/{id_cliente}`
+- `PUT /clientes/{id_cliente}`
+- `GET /clientes/{id_cliente}/cuentas`
+- `GET /clientes/{id_cliente}/portafolio`
+- `GET /clientes/{id_cliente}/notificaciones`
+- `POST /clientes/{id_cliente}/notificaciones`
+- `GET /clientes/{id_cliente}/ordenes`
+- `GET /clientes/{id_cliente}/perfil-real`
 
-`streamlit_app.py` es una interfaz de ejemplo que consume la API.
-Por defecto usa `BROKERHUB_API_URL` para apuntar a la API desplegada o una URL
-local según la configuración.
+### Cuentas
 
-Para ejecutarla:
+- `POST /cuentas`
+- `GET /cuentas/{id_cuenta}/saldo`
+- `POST /cuentas/{id_cuenta}/depositos`
+- `POST /cuentas/{id_cuenta}/retiros`
+- `GET /cuentas/{id_cuenta}/ordenes`
+- `GET /cuentas/{id_cuenta}/posiciones`
+- `GET /cuentas/{id_cuenta}/valor-portafolio`
+- `GET /cuentas/{id_cuenta}/rentabilidad`
+- `GET /cuentas/{id_cuenta}/movimientos`
+
+### Instrumentos y mercado
+
+- `GET /instrumentos`
+- `GET /instrumentos/{id_instrumento}`
+- `GET /instrumentos/{id_instrumento}/cotizaciones`
+- `GET /instrumentos/{id_instrumento}/precios-vivo`
+- `GET /instrumentos/{ticker}/precio-actual`
+- `GET /instrumentos/{ticker}/historico`
+
+### Órdenes
+
+- `POST /ordenes`
+- `GET /ordenes/{id_orden}`
+- `DELETE /ordenes/{id_orden}`
+
+### Administración
+
+- `POST /admin/registro`
+- `POST /admin/ordenes/{id_orden}/cancelar`
+- `PATCH /admin/cuentas/{id_cuenta}/estado`
+- `PATCH /admin/cuentas/{id_cuenta}/saldo`
+- `PATCH /admin/cuentas/{id_cuenta}`
+- `GET /admin/consultas`
+- `GET /admin/consultas/{codigo}`
+
+## 9. Streamlit
+
+La UI de ejemplo se ejecuta con:
 
 ```bash
 streamlit run streamlit_app.py
 ```
 
-## 11. Funcionalidades futuras (fuera del alcance actual)
+Usa la variable `BROKERHUB_API_URL` para apuntar a la API de desarrollo o deployment. Si no se define, por defecto apunta a Railway.
 
-- Dashboard oficial con Streamlit.
-- Sugerencias de riesgo comparando `Cliente.perfil_riesgo` y
-  `Categoria_Instrumento.nivel_riesgo`.
-- Ejecución parcial de órdenes (`PARCIALMENTE_EJECUTADA`).
+## 10. Crear administrador
 
-## 12. Notas de diseño del modelo
+Hay un script particular para crear un usuario con permisos de administración:
 
-- **Solo acciones**: `Instrumento_Financiero.tipo` es `'ACCION'`.
-- **Solo mercados de EE.UU.**: NYSE y NASDAQ.
-- **Jerarquía**: `Categoria_Instrumento.id_categoria_padre` forma un árbol de
-  3 niveles.
-- **M:N con atributos propios**: `Posicion` y `Listado_Mercado`.
-- **Dimensión temporal**: `Cotizacion_Historica` + `Precio_Tiempo_Real`.
-- **Zona horaria**: `America/New_York` con `zoneinfo` y `tzdata` en Windows.
+```bash
+python crear_admin.py
+```
 
-## 13. Notas técnicas para Railway
+## 11. Reinicio completo de la base
 
-- Railway puede cerrar conexiones inactivas; los scripts usan reconexión
-  automática en `conexion_db.py`.
-- Para cargas masivas se usa: leer primero → calcular en memoria → escribir
-  en lote.
-- `streaming.py` escribe en lote cada 5 segundos.
-- `simulador_ordenes.py` maneja el caso en que
-  `information_schema.TABLES.AUTO_INCREMENT` devuelve `NULL`.
+Si necesitas partir de cero:
 
-## 14. Reinicio completo de la base
+```bash
+python reiniciar_todo.py
+```
 
-`reiniciar_todo.py` reinicia la base y ejecuta:
-- `broker_esquema_mysql.sql`
-- `trigger_procs_func.sql`
-- `carga_inicial.py`
-- `generador_faker.py`
-- `simulador_ordenes.py`
+Este script recrea el esquema y vuelve a poblar los datos base. Se recomienda usarlo con cuidado porque elimina la base actual.
 
-> ADVERTENCIA: esto borra toda la base de datos `railway` y la recrea vacía.
-> Confirma con el equipo antes de ejecutarlo.
+## 12. Despliegue
 
-## 15. Trabajo en equipo
+El proyecto incluye Procfile para desplegar la API en Railway.
 
-- Antes de correr scripts que modifiquen el esquema, avisa al equipo.
-- Los `SELECT` se pueden ejecutar en cualquier momento.
-- `.env` nunca se sube a GitHub; compártelo por canal privado.
+```text
+web: uvicorn main:app --host 0.0.0.0 --port $PORT
+```
+
+> Los procesos de streaming y ejecución de órdenes normalmente se tienen que ejecutar localmente o en workers separados, mientras que la API principal es la parte que se despliega en la nube.
+
+## 13. Recomendaciones de uso
+
+- Mantén siempre la base de datos y el flujo de streaming coordinados.
+- Ejecuta streaming.py y ejecutor_ordenes.py en paralelo para pruebas reales.
+- Usa .env local y no lo subas a control de versiones.
+- Si la base se reinicia, vuelve a ejecutar la carga inicial y el poblamiento sintético.
+- Para producción o demo, revisa primero los valores de `JWT_SECRET_KEY` y la base MySQL.
+
+## 14. Notas finales
+
+BrokerHub integra varios patrones útiles para proyectos de finanzas con bases de datos:
+
+- procesamiento de datos históricos y en vivo,
+- automatización de ejecución de órdenes,
+- control de autenticación por JWT,
+- separación entre API, streaming y lógica operativa,
+- dashboard para visualización del mercado y del portafolio.
+
+Es un proyecto pensado tanto para demo funcional como para ejercicio académico y técnico de bases de datos, APIs y automatización financiera.
