@@ -1033,24 +1033,6 @@ elif page == "Admin":
                 except Exception as exc:
                     st.error(f"Error: {exc}")
 
-    with st.expander("Listar cuentas y credenciales"):
-        with st.form("admin_listar_credenciales"):
-            st.write("Consulta los hashes de credenciales de las cuentas registradas.")
-            cargar_credenciales = st.form_submit_button("Cargar cuentas")
-            if cargar_credenciales:
-                try:
-                    cuentas_credenciales = api_request(
-                        "/admin/cuentas/credenciales",
-                        method="get",
-                        token=token,
-                    )
-                    if cuentas_credenciales:
-                        st.dataframe(cuentas_credenciales, use_container_width=True)
-                    else:
-                        st.info("No se encontraron cuentas ni credenciales.")
-                except Exception as exc:
-                    st.error(f"Error: {exc}")
-
     with st.expander("Crear administrador"):
         with st.form("admin_crear_admin"):
             nombre_admin = st.text_input("Nombre completo", key="admin_nombre")

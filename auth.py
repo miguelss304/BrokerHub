@@ -15,7 +15,12 @@ from datetime import datetime, timedelta, timezone
 import bcrypt
 from jose import JWTError, jwt
 
-SECRET_KEY = os.getenv("JWT_SECRET_KEY", "cambia-esto-en-produccion")
+SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
+if len(SECRET_KEY.encode("utf-8")) < 32:
+    raise RuntimeError(
+        "JWT_SECRET_KEY must be configured with at least 32 bytes. "
+        "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(32))\""
+    )
 ALGORITMO = "HS256"
 MINUTOS_EXPIRACION_TOKEN = 60 * 8  # 8 horas de sesión
 

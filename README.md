@@ -90,15 +90,17 @@ MYSQLUSER=root
 MYSQLPASSWORD=tu_password
 MYSQLDATABASE=brokerhub
 FINNHUB_API_KEY=tu_api_key
-JWT_SECRET_KEY=tu_secret_jwt
+JWT_SECRET_KEY=
 BROKERHUB_API_URL=http://127.0.0.1:8000
+BROKERHUB_CORS_ORIGINS=http://localhost:8501,http://127.0.0.1:8501
 ```
 
 ### Importante
 
 - `MYSQL*` apunta a la base de datos MySQL de desarrollo o de despliegue.
 - `FINNHUB_API_KEY` se obtiene en Finnhub.
-- `JWT_SECRET_KEY` se usa para firmar tokens del sistema.
+- `JWT_SECRET_KEY` se usa para firmar tokens del sistema; debe tener al menos 32 bytes. Genérala con `python -c "import secrets; print(secrets.token_urlsafe(32))"`. La API no iniciará si falta o es demasiado corta.
+- `BROKERHUB_CORS_ORIGINS` es una lista separada por comas de orígenes frontend exactos. Por defecto permite Streamlit local; configura el origen de tu frontend en despliegues. No admite `*`.
 - `BROKERHUB_API_URL` es la URL base usada por Streamlit para llamar a la API.
 
 ## 3. Crear la base de datos

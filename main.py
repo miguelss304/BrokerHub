@@ -13,8 +13,10 @@ Documentación interactiva Swagger UI:
 ===============================================================================
 """
 
+import os
 from datetime import date, datetime
 from typing import Optional, Dict
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import mysql.connector
@@ -42,10 +44,36 @@ app = FastAPI(
 
 security = HTTPBearer(auto_error=False)
 
-# Habilita peticiones Cross-Origin (CORS) para clientes frontend
+def _cors_origins() -> list[str]:
+    configured = os.getenv(
+        "BROKERHUB_CORS_ORIGINS",
+        "http://localhost:8501,http://127.0.0.1:8501",
+    )
+    origins = [origin.strip().rstrip("/") for origin in configured.split(",") if origin.strip()]
+    if not origins:
+        raise RuntimeError("BROKERHUB_CORS_ORIGINS must contain at least one allowed origin.")
+
+    for origin in origins:
+        parsed = urlsplit(origin)
+        if (
+            "*" in origin
+            or parsed.scheme not in ("http", "https")
+            or not parsed.netloc
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+            or parsed.username
+            or parsed.password
+        ):
+            raise RuntimeError(
+                "BROKERHUB_CORS_ORIGINS must contain exact HTTP(S) origins without paths or wildcards."
+            )
+    return origins
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -430,11 +458,12 @@ def obtener_perfil_actual(cliente=Depends(obtener_cliente_actual)):
 # -----------------------------------------------------------------------------
 
 @app.get("/clientes", tags=["Clientes"])
-def listar_clientes():
-    """Obtiene la lista general de todos los clientes registrados."""
-    return consultar(
-        "SELECT id_cliente, nombre_completo, tipo_cliente, perfil_riesgo, correo FROM Cliente"
-    )
+def listar_clientes(cliente=Depends(obtener_cliente_actual)):
+    """Obtiene el perfil propio o, para admins, la lista general de clientes."""
+    consulta = "SELECT id_cliente, nombre_completo, tipo_cliente, perfil_riesgo, correo FROM Cliente"
+    if cliente.get("rol", "CLIENTE") == "ADMIN":
+        return consultar(consulta)
+    return consultar(f"{consulta} WHERE id_cliente = %s", (cliente["id_cliente"],))
 
 
 @app.get("/clientes/{id_cliente}", tags=["Clientes"])
@@ -821,34 +850,6 @@ def admin_crear_notificacion(id_cliente: int, datos: NuevaNotificacion, cliente=
     return {"mensaje": "Notificación administrativa enviada correctamente"}
 
 
-@app.get("/admin/cuentas/credenciales", tags=["Admin"])
-def admin_listar_cuentas_credenciales(cliente=Depends(obtener_cliente_actual)):
-    """Lista cuentas junto a las credenciales asociadas.
-
-    Sólo el rol ADMIN puede ver esta información. Se devuelve el hash de la
-    contraseña tal como está guardado en la base de datos, no la contraseña en
-    texto plano.
-    """
-    _validar_admin(cliente)
-
-    return consultar(
-        """
-        SELECT ci.id_cuenta,
-               ci.id_cliente,
-               ci.tipo_cuenta,
-               ci.saldo_disponible,
-               ci.estado,
-               ci.fecha_apertura,
-               cr.usuario,
-               cr.rol,
-               cr.contrasena_hash
-        FROM Cuenta_Inversion ci
-        JOIN Credencial cr ON cr.id_cliente = ci.id_cliente
-        ORDER BY ci.id_cuenta
-        """
-    )
-
-
 # -----------------------------------------------------------------------------
 # 4. Movimientos Financieros (Cuentas)
 # -----------------------------------------------------------------------------
@@ -1147,7 +1148,7 @@ def historico_instrumento(ticker: str, dias: int = 30):
 # -----------------------------------------------------------------------------
 
 @app.post("/ordenes", status_code=201, tags=["Órdenes"])
-def colocar_orden(orden: NuevaOrden):
+def colocar_orden(orden: NuevaOrden, cliente=Depends(obtener_cliente_actual)):
     """Envía una nueva orden de mercado (COMPRA o VENTA) quedando en estado PENDIENTE."""
     if orden.tipo_orden not in ("COMPRA", "VENTA"):
         raise HTTPException(status_code=400, detail="tipo_orden debe ser 'COMPRA' o 'VENTA'")
@@ -1160,12 +1161,7 @@ def colocar_orden(orden: NuevaOrden):
     if not instrumento:
         raise HTTPException(status_code=404, detail="Ticker no encontrado")
 
-    cuenta = consultar(
-        "SELECT id_cuenta, id_cliente FROM Cuenta_Inversion WHERE id_cuenta = %s AND estado = 'A'",
-        (orden.id_cuenta,),
-    )
-    if not cuenta:
-        raise HTTPException(status_code=404, detail="Cuenta no encontrada o inactiva")
+    cuenta = _validar_cuenta_del_cliente(orden.id_cuenta, cliente["id_cliente"])
 
     try:
         conexion = obtener_conexion()
@@ -1206,13 +1202,22 @@ def colocar_orden(orden: NuevaOrden):
 
 
 @app.get("/ordenes/{id_orden}", tags=["Órdenes"])
-def obtener_orden(id_orden: int):
+def obtener_orden(id_orden: int, cliente=Depends(obtener_cliente_actual)):
     """Consulta la información detallada de una orden y sus ejecuciones."""
-    resultado = consultar("SELECT * FROM Orden WHERE id_orden = %s", (id_orden,))
+    resultado = consultar(
+        """SELECT o.*, c.id_cliente AS propietario_id_cliente
+           FROM Orden o
+           JOIN Cuenta_Inversion c ON c.id_cuenta = o.id_cuenta
+           WHERE o.id_orden = %s""",
+        (id_orden,),
+    )
     if not resultado:
         raise HTTPException(status_code=404, detail="Orden no encontrada")
 
     orden = resultado[0]
+    id_propietario = orden.pop("propietario_id_cliente")
+    if cliente.get("rol", "CLIENTE") != "ADMIN":
+        _validar_cliente_autorizado(id_propietario, cliente["id_cliente"])
     orden["transacciones"] = consultar(
         "SELECT * FROM Transaccion_Ejecutada WHERE id_orden = %s", (id_orden,)
     )
